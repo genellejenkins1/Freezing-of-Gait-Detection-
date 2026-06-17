@@ -1,0 +1,14 @@
+numpy
+pandas
+scipy
+scikit-learn
+matplotlib
+pyts            # Gramian Angular Field transform
+xgboost
+tensorflow>=2.12
+# PyTorch install separately (pick CPU or CUDA wheel):
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+# optional — set OPENAI_API_KEY or ANTHROPIC_API_KEY for live LLM explanations:
+# openai
+# anthropic

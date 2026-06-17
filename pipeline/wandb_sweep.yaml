@@ -1,0 +1,35 @@
+# wandb_sweep.yaml
+# -----------------
+# Hyperparameter sweep configuration for the FOG multi-branch CNN.
+# Launch with: wandb sweep pipeline/wandb_sweep.yaml
+#              wandb agent <sweep-id>
+#
+# Searches over learning rate, dropout, and L2 regularization using Bayesian
+# optimisation (maximising validation F1 on the FOG class).
+
+program: pipeline/04_train_cnn_wandb.py
+method: bayes
+metric:
+  name: val/f1_approx
+  goal: maximize
+
+early_terminate:
+  type: hyperband
+  min_iter: 5
+  eta: 3
+
+parameters:
+  learning_rate:
+    distribution: log_uniform_values
+    min: 0.00001
+    max: 0.001
+  dropout:
+    values: [0.3, 0.4, 0.5, 0.6]
+  l2_reg:
+    values: [0.0001, 0.001, 0.01]
+  batch_size:
+    values: [16, 32, 64]
+  balancing:
+    values: ["downsampled", "upsampled", "hybrid"]
+  epochs:
+    value: 40
