@@ -1,14 +1,15 @@
 """
-CNNModel5.py
-------------
-Trains a multi-branch CNN using streamed .npz chunks for memory-efficient training.
-Intended for the upsampled dataset stored in preprocessed NumPy format.
+04_train_cnn.py
+---------------
+Trains the multi-branch CNN using streamed .npz chunks for memory-efficient training.
+One convolutional branch per sensor location (ankle / thigh / trunk), each consuming
+a 192x192x3 GAF image. Branches are fused by concatenation before dense classification.
 
 Usage:
-    python CNNModel5.py --data_dir path/to/preprocessed_numpy --save_dir path/to/save_dir --model_name fog_cnn_model_streamed.h5
+    python pipeline/04_train_cnn.py --data_dir preprocessed_numpy --save_dir models
+    python pipeline/04_train_cnn.py --data_dir preprocessed_numpy --save_dir models --model_name fog_cnn.h5
 
 Author: Genelle Jenkins
-Version: 1.0
 """
 
 import os
