@@ -1,12 +1,12 @@
 """
-upSamplingFogEvents.py
------------------------
+03b_upsample_fog.py
+-------------------
 Performs data augmentation on GAF triplet images for FOG events to balance
 the dataset against more abundant non-FOG events. Saves results in structured
 train/valid directories for model input.
     
 Usage:
-    python upSamplingFogEvents.py --source_dir path/to/GAFImages --output_dir path/to/UpsampledSet --augmentations_per_sample 2
+    python pipeline/03b_upsample_fog.py --source_dir path/to/GAFImages --output_dir path/to/UpsampledSet --augmentations_per_sample 2
 
 Author: Genelle Jenkins
 Version: 1.0
@@ -60,13 +60,12 @@ def augment_triplet(prefix_path, num_augments):
             aug_path = f"{prefix_path}_aug_{i}_{axis}_1.png"
             array_to_img(aug_img).save(aug_path)
 
-def copy_triplets(prefixes, split, base_output, is_augmented=False):
+def copy_triplets(prefixes, split, base_output, label):
     """
     Copies original or augmented triplets into train/valid structure.
     """
     copied = 0
     for prefix in prefixes:
-        label = "1" if "_1" in prefix else "0"
         valid = all(os.path.exists(f"{prefix}_{axis}_{label}.png") for axis in ['x', 'y', 'z'])
         if not valid:
             continue
@@ -128,10 +127,10 @@ def main():
         augment_triplet(prefix, args.augmentations_per_sample)
 
     # Step 5: Copy into train/valid folders
-    copy_triplets(fog_train + augmented, "train", args.output_dir, is_augmented=True)
-    copy_triplets(nonfog_train, "train", args.output_dir)
-    copy_triplets(valid_fog, "valid", args.output_dir)
-    copy_triplets(valid_nonfog, "valid", args.output_dir)
+    copy_triplets(fog_train + augmented, "train", args.output_dir, "1")
+    copy_triplets(nonfog_train, "train", args.output_dir, "0")
+    copy_triplets(valid_fog, "valid", args.output_dir, "1")
+    copy_triplets(valid_nonfog, "valid", args.output_dir, "0")
 
     logging.info("✅ Augmentation and split complete.")
 

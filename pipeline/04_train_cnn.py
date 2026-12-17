@@ -2,8 +2,9 @@
 04_train_cnn.py
 ---------------
 Trains the multi-branch CNN using streamed .npz chunks for memory-efficient training.
-One convolutional branch per sensor location (ankle / thigh / trunk), each consuming
-a 192x192x3 GAF image. Branches are fused by concatenation before dense classification.
+One convolutional branch per accelerometer axis (X / Y / Z), each consuming a 192x192x3
+GAF image. Each sample is one 3-second window from one sensor (ankle, thigh, or
+trunk/hip). Branches are fused by concatenation before dense classification.
 
 Usage:
     python pipeline/04_train_cnn.py --data_dir preprocessed_numpy --save_dir models
@@ -140,16 +141,17 @@ def train_model(data_dir, save_dir, model_name, batch_size=32, epochs=60):
     preds, true_labels = [], []
     for x_batch, y_batch in val_ds.take(validation_steps):
         batch_preds = model.predict(x_batch).flatten()
-        preds.extend(np.round(batch_preds))
+        preds.extend(batch_preds)
         true_labels.extend(y_batch.numpy().flatten())
 
-    report = classification_report(true_labels, preds, target_names=["Non-FOG", "FOG"], output_dict=True)
-    cm = confusion_matrix(true_labels, preds)
+    preds_binary = np.round(preds)
+    report = classification_report(true_labels, preds_binary, target_names=["Non-FOG", "FOG"], output_dict=True)
+    cm = confusion_matrix(true_labels, preds_binary)
     with open(os.path.join(save_dir, 'classification_report.json'), 'w') as f:
         json.dump(report, f, indent=4)
     np.save(os.path.join(save_dir, 'confusion_matrix.npy'), cm)
 
-    # ROC Curve
+    # ROC Curve (uses probabilities, not rounded labels)
     fpr, tpr, _ = roc_curve(true_labels, preds)
     auc_val = auc(fpr, tpr)
     plt.figure()

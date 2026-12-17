@@ -1,12 +1,13 @@
 """
-slidingWindows.py
------------------
+01_sliding_windows.py
+---------------------
 Extracts non-overlapping windows of accelerometer data labeled as FOG or non-FOG
-based on FOG annotations. Windows are saved as .pkl files and optionally logged
+based on FOG annotations. A window is FOG if more than half its samples are annotated
+FOG, and non-FOG only if every sample is non-FOG; other mixed windows are dropped. Windows are saved as .pkl files and optionally logged
 in summary text files.
 
 Usage:
-    python slidingWindows.py --data_dir path/to/raw_dataset --output_dir path/to/save_windows --write_summary
+    python pipeline/01_sliding_windows.py --data_dir path/to/raw_dataset --output_dir path/to/save_windows --write_summary
 
 Author: Genelle Jenkins
 Version: 1.0

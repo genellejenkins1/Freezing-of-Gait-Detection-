@@ -1,11 +1,14 @@
 """
-CNNModelEvaluation.py
-----------------------
+05_evaluate.py
+--------------
 Evaluates multiple trained CNN models using shared validation sets. Outputs metrics
 and visualizations including ROC, PR curves, confusion matrices, and bootstrapped CIs.
 
 Usage:
-    python CNNModelEvaluation.py --config_file eval_config.json --output_dir model_evaluation_results
+    python pipeline/05_evaluate.py --model models/fog_cnn.h5 --val_dir gaf_downsampled/valid --output_dir eval_outputs
+    python pipeline/05_evaluate.py --config_file eval_config.json --output_dir eval_outputs
+
+eval_config.json: {"DownsampledModel": {"model_path": "...", "val_dir": "..."}, ...}
 
 Author: Genelle Jenkins
 Version: 1.0
@@ -34,7 +37,6 @@ from tensorflow.keras.utils import Sequence
 
 # Constants
 IMG_HEIGHT, IMG_WIDTH, CHANNELS = 192, 192, 3
-FOG_LABEL_MAPPING = {'1': 1, '0': 0}
 BATCH_SIZE = 32
 
 # Setup logging
@@ -43,59 +45,38 @@ logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
 
 # === Data Generator ===
 class MultiBranchDataGenerator(Sequence):
-    def __init__(self, image_dir, batch_size=BATCH_SIZE):
-        self.image_dir = image_dir
-        self.batch_size = batch_size
-        self.image_paths, self.labels = self._load_image_paths_and_labels()
-        self.on_epoch_end()
+    """Yields whole X/Y/Z triplets in a fixed order, so every image matches its label."""
 
-    def _load_image_paths_and_labels(self):
-        image_paths, labels = [], []
-        for session in os.listdir(self.image_dir):
-            session_path = os.path.join(self.image_dir, session)
-            if not os.path.isdir(session_path):
-                continue
-            for axis in ["ankle", "hip", "thigh"]:
-                axis_path = os.path.join(session_path, axis)
-                if not os.path.isdir(axis_path):
-                    continue
-                for file in sorted(os.listdir(axis_path)):
-                    if file.endswith(".png"):
-                        label_str = file.split("_")[-1].split(".")[0]
-                        label = FOG_LABEL_MAPPING.get(label_str)
-                        if label is not None:
-                            image_paths.append(os.path.join(axis_path, file))
-                            labels.append(label)
-        return image_paths, labels
+    def __init__(self, image_dir, batch_size=BATCH_SIZE):
+        super().__init__()
+        self.batch_size = batch_size
+        self.triplets, self.labels = [], []
+        for root, _, files in sorted(os.walk(image_dir)):
+            for file in sorted(files):
+                for label in (0, 1):
+                    suffix = f"_x_{label}.png"
+                    if file.endswith(suffix):
+                        base = os.path.join(root, file[: -len(suffix)])
+                        paths = [f"{base}_{axis}_{label}.png" for axis in "xyz"]
+                        if all(os.path.exists(p) for p in paths):
+                            self.triplets.append(paths)
+                            self.labels.append(label)
 
     def __len__(self):
-        return max(1, len(self.image_paths) // (self.batch_size * 3))
+        return -(-len(self.triplets) // self.batch_size)   # keep the last partial batch
 
     def __getitem__(self, idx):
-        batch_x, batch_y = [], []
-        for i in range(self.batch_size):
-            j = idx * self.batch_size * 3 + i * 3
-            if j + 2 >= len(self.image_paths):
-                continue
-            x = self._load_image(self.image_paths[j])
-            y = self._load_image(self.image_paths[j + 1])
-            z = self._load_image(self.image_paths[j + 2])
-            batch_x.append([x, y, z])
-            batch_y.append(self.labels[j])
-        return {
-            'input_x': tf.convert_to_tensor([x[0] for x in batch_x], dtype=tf.float32),
-            'input_y': tf.convert_to_tensor([x[1] for x in batch_x], dtype=tf.float32),
-            'input_z': tf.convert_to_tensor([x[2] for x in batch_x], dtype=tf.float32)
-        }, tf.convert_to_tensor(batch_y, dtype=tf.float32)
+        part = slice(idx * self.batch_size, (idx + 1) * self.batch_size)
+        batch = self.triplets[part]
+        inputs = {
+            f"input_{axis}": tf.stack([self._load_image(t[k]) for t in batch])
+            for k, axis in enumerate("xyz")
+        }
+        return inputs, tf.convert_to_tensor(self.labels[part], dtype=tf.float32)
 
     def _load_image(self, path):
         img = load_img(path, target_size=(IMG_HEIGHT, IMG_WIDTH))
         return img_to_array(img) / 255.0
-
-    def on_epoch_end(self):
-        zipped = list(zip(self.image_paths, self.labels))
-        random.shuffle(zipped)
-        self.image_paths, self.labels = zip(*zipped)
 
 
 # === Evaluation Utilities ===
@@ -133,7 +114,7 @@ def misclassified_images(generator, y_true, y_pred, out_dir, label):
     sample_wrong = random.sample(wrong_indices, min(9, len(wrong_indices)))
     fig = plt.figure(figsize=(10, 10))
     for i, idx in enumerate(sample_wrong):
-        path = generator.image_paths[idx * 3]
+        path = generator.triplets[idx][0]
         img = load_img(path, target_size=(IMG_HEIGHT, IMG_WIDTH))
         plt.subplot(3, 3, i + 1)
         plt.imshow(img)
@@ -198,12 +179,19 @@ def evaluate_models(eval_config, output_dir):
 # === Main Entry ===
 def main():
     parser = argparse.ArgumentParser(description="Evaluate multiple CNN models on shared validation sets")
-    parser.add_argument("--config_file", required=True, help="Path to JSON with model paths and val dirs")
+    parser.add_argument("--config_file", help="JSON with model paths and val dirs (several models)")
+    parser.add_argument("--model", help="One trained model to evaluate")
+    parser.add_argument("--val_dir", help="Validation GAF folder for --model")
     parser.add_argument("--output_dir", required=True, help="Directory to save all evaluation outputs")
     args = parser.parse_args()
 
-    with open(args.config_file) as f:
-        eval_config = json.load(f)
+    if args.config_file:
+        with open(args.config_file) as f:
+            eval_config = json.load(f)
+    elif args.model and args.val_dir:
+        eval_config = {"Model": {"model_path": args.model, "val_dir": args.val_dir}}
+    else:
+        parser.error("pass --config_file, or both --model and --val_dir")
 
     evaluate_models(eval_config, args.output_dir)
 
