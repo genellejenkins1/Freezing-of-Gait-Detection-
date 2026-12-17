@@ -1,30 +1,37 @@
 """
 xgboost_baseline.py
 -------------------
-A classical-ML baseline for FOG detection on engineered time/frequency-domain
-features, to benchmark against the multi-branch CNN. Strong projects justify deep
-learning by showing what a good classical model achieves first.
+Classical-ML baselines (XGBoost and Random Forest) for FOG detection on engineered
+time/frequency-domain features, to benchmark against the multi-branch CNN.
 
-Features per sensor axis (ankle/thigh/trunk x 3 axes): mean, std, RMS, range,
-signal energy, dominant frequency, spectral entropy, and the classic Moore/Bachlin
-"freeze index" (power in 3-8 Hz / power in 0.5-3 Hz).
+Features per axis (X / Y / Z of one sensor window): mean, std, RMS, range, signal
+energy, dominant frequency, spectral entropy, and the Moore/Bachlin "freeze index"
+(power in 3-8 Hz / power in 0.5-3 Hz).
 
-Reads windowed arrays if present; otherwise synthesizes physiologically-flavored
-windows so the pipeline runs end-to-end. Research/education only.
+With --windows_dir it uses the real Daphnet windows from 01_sliding_windows.py. FOG and
+non-FOG windows are balanced 1:1, as in the CNN's downsampled set, and scored two ways:
+  random split    80/20 over windows, like the CNN. Windows from the same patient and
+                  moment can land on both sides, so scores are optimistic.
+  patient split   5-fold, with every patient's windows kept on one side.
+Each is averaged over 5 random downsamplings.
+
+Without it, synthetic windows are used as a quick smoke test. Research/education only.
 
 Usage:
-    python advanced/xgboost_baseline.py --out advanced/outputs
+    python advanced/xgboost_baseline.py --windows_dir windows --out results/Baselines
+    python advanced/xgboost_baseline.py --out /tmp/smoke        # synthetic smoke test
 """
-import argparse, os
+import argparse, glob, json, os, pickle
 import numpy as np
 import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
 from scipy import signal as sps
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import roc_auc_score, f1_score, classification_report, confusion_matrix
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import GroupKFold, train_test_split
+from sklearn.metrics import accuracy_score, classification_report, f1_score, roc_auc_score
 import xgboost as xgb
 
 FS = 64           # Daphnet sampling rate (Hz)
-WIN = 128         # ~2 s windows
+WIN = 128         # ~2 s windows (synthetic smoke test only)
 SENSORS = ["ankle", "thigh", "trunk"]
 
 
@@ -80,30 +87,101 @@ def extract(X):
     return np.array(feats), names
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="advanced/outputs")
-    a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
+def load_windows(windows_dir):
+    """Load complete 192-sample windows: (n, 192, 3) signals, labels, and patient ids."""
+    X, y, patients = [], [], []
+    for path in sorted(glob.glob(os.path.join(windows_dir, "*", "*", "*.pkl"))):
+        if "incomplete" in path:
+            continue
+        with open(path, "rb") as f:
+            X.append(pickle.load(f)[:, :3].astype(float))
+        y.append(0 if "non_fog" in os.path.basename(path) else 1)
+        patients.append(path.split(os.sep)[-3][:3])      # S01R02 -> S01
+    return np.array(X), np.array(y), np.array(patients)
 
+
+MODELS = {
+    "XGBoost": lambda: xgb.XGBClassifier(
+        n_estimators=300, max_depth=4, learning_rate=0.08, subsample=0.9,
+        eval_metric="logloss", random_state=0),
+    "Random Forest": lambda: RandomForestClassifier(500, random_state=0, n_jobs=-1),
+}
+
+
+def scores(y_true, proba):
+    pred = proba >= 0.5
+    return [roc_auc_score(y_true, proba), accuracy_score(y_true, pred), f1_score(y_true, pred)]
+
+
+def run_real(windows_dir, out, seeds=5):
+    X, y, patients = load_windows(windows_dir)
+    if not len(y):
+        raise SystemExit(f"No windows in {windows_dir}. Run pipeline/01_sliding_windows.py first.")
+    F, names = extract(X)
+    names = [n.replace("c0_", "x_").replace("c1_", "y_").replace("c2_", "z_") for n in names]
+    fog = np.where(y == 1)[0]
+    rows = {m: {"random_split": [], "patient_split": []} for m in MODELS}
+    importance = np.zeros(len(names))
+    for seed in range(seeds):
+        non = np.random.default_rng(seed).choice(np.where(y == 0)[0], len(fog), replace=False)
+        idx = np.r_[fog, non]
+        Xb, yb, pb = F[idx], y[idx], patients[idx]
+        tr, te = train_test_split(np.arange(len(idx)), test_size=0.2, stratify=yb,
+                                  random_state=seed)
+        for name, make in MODELS.items():
+            proba = make().fit(Xb[tr], yb[tr]).predict_proba(Xb[te])[:, 1]
+            rows[name]["random_split"].append(scores(yb[te], proba))
+            held_out = np.zeros(len(idx))
+            for a, b in GroupKFold(5).split(Xb, yb, pb):
+                clf = make().fit(Xb[a], yb[a])
+                held_out[b] = clf.predict_proba(Xb[b])[:, 1]
+                if name == "XGBoost":
+                    importance += clf.feature_importances_
+            rows[name]["patient_split"].append(scores(yb, held_out))
+    result = {"fog_windows": int(len(fog)), "non_fog_windows_available": int((y == 0).sum()),
+              "balanced_windows": int(2 * len(fog)), "seeds": seeds, "models": {}}
+    for name, splits in rows.items():
+        result["models"][name] = {}
+        for split, vals in splits.items():
+            auc_, acc, f1 = np.mean(vals, axis=0)
+            result["models"][name][split] = {
+                "roc_auc": round(float(auc_), 3), "accuracy": round(float(acc), 3),
+                "fog_f1": round(float(f1), 3)}
+            print(f"{name:14s} {split:14s} ROC-AUC={auc_:.3f}  accuracy={acc:.3f}  FOG F1={f1:.3f}")
+    with open(os.path.join(out, "baseline_metrics.json"), "w") as f:
+        json.dump(result, f, indent=2)
+    plot_importance(names, importance / importance.sum(), out, "XGBoost on real Daphnet windows: top features")
+
+
+def plot_importance(names, values, out, title):
+    top = sorted(zip(names, values), key=lambda t: -t[1])[:12]
+    plt.figure(figsize=(7, 5))
+    plt.barh([k for k, _ in top][::-1], [v for _, v in top][::-1], color="#f9ab00")
+    plt.title(title)
+    plt.tight_layout(); plt.savefig(os.path.join(out, "xgb_feature_importance.png"), dpi=130)
+    print("Top features:", [k for k, _ in top[:5]])
+
+
+def run_synthetic(out):
+    print("SYNTHETIC smoke test: these scores say nothing about real FOG detection.")
     X, y = synth_windows()
     F, names = extract(X)
     Xtr, Xte, ytr, yte = train_test_split(F, y, test_size=0.25, stratify=y, random_state=0)
-
-    clf = xgb.XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.08,
-                            subsample=0.9, eval_metric="logloss", random_state=0)
-    clf.fit(Xtr, ytr)
-    proba = clf.predict_proba(Xte)[:, 1]; pred = (proba >= 0.5).astype(int)
-    print(f"XGBoost baseline  ROC-AUC={roc_auc_score(yte, proba):.3f}  "
-          f"F1={f1_score(yte, pred):.3f}")
+    clf = MODELS["XGBoost"]().fit(Xtr, ytr)
+    pred = clf.predict(Xte)
     print(classification_report(yte, pred, target_names=["Non-FOG", "FOG"], zero_division=0))
+    plot_importance(names, clf.feature_importances_, out, "XGBoost smoke test (SYNTHETIC data)")
 
-    imp = sorted(zip(names, clf.feature_importances_), key=lambda x: -x[1])[:12]
-    plt.figure(figsize=(7, 5))
-    plt.barh([k for k, _ in imp][::-1], [v for _, v in imp][::-1], color="#f9ab00")
-    plt.title("XGBoost — top engineered features (freeze index expected high)")
-    plt.tight_layout(); plt.savefig(f"{a.out}/xgb_feature_importance.png", dpi=130)
-    print(f"Top features: {[k for k,_ in imp[:5]]}")
-    print(f"Plot -> {a.out}/xgb_feature_importance.png")
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--windows_dir", help="Output of 01_sliding_windows.py (real data)")
+    ap.add_argument("--out", default="advanced/outputs")
+    a = ap.parse_args(); os.makedirs(a.out, exist_ok=True)
+    if a.windows_dir:
+        run_real(a.windows_dir, a.out)
+    else:
+        run_synthetic(a.out)
 
 
 if __name__ == "__main__":

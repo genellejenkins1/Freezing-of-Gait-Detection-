@@ -20,8 +20,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: XGBoost baseline (synthetic data)
-        run: python advanced/xgboost_baseline.py
+      - name: Pipeline tests
+        run: pytest tests/ -q
+
+      - name: Baselines on the real Daphnet data
+        run: |
+          unzip -q data/daphnet_freezing_of_gait.zip
+          python pipeline/01_sliding_windows.py --data_dir dataset_fog_release/dataset --output_dir windows
+          python advanced/xgboost_baseline.py --windows_dir windows --out ci_outputs
 
       - name: Install PyTorch (CPU)
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu

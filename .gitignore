@@ -11,6 +11,10 @@ __pycache__/
 /slidingWindow*/
 /slidingWindows/
 /preprocessed_numpy/
+/windows/
+/gaf_*/
+/eval_outputs/
+/models/
 /training_outputs*/
 *.npz
 *.npy
@@ -27,3 +31,4 @@ __pycache__/
 # OS / Word temp
 .DS_Store
 *~$*
+/advanced/outputs/

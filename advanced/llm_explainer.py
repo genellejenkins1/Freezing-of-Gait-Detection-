@@ -7,8 +7,11 @@ Combines SHAP feature importances with an LLM (OpenAI / Anthropic — or a
 deterministic template fallback) to generate a clinician-readable explanation of
 WHY a patient window was flagged as a FOG episode.
 
+Prototype: the demo uses simulated SHAP values, and --model mode scores a random
+feature vector, not a real patient window.
+
 Pipeline:
-  1. Load a saved model (XGBoost baseline or the multi-branch CNN)
+  1. Load a saved XGBoost model
   2. Compute SHAP values for a window of interest
   3. Build a structured prompt from the top contributing features
   4. Send to LLM → natural-language explanation
@@ -127,7 +130,7 @@ def build_prompt(window_id: int, result: SHAPResult, top: list[tuple]) -> str:
         for name, shap, val in top
     )
     return textwrap.dedent(f"""\
-        A multi-branch CNN predicted window {window_id} as: {label}
+        An XGBoost model predicted window {window_id} as: {label}
         Confidence: {confidence:.1%}
         Base prediction rate (cohort average): {result.base_value:.1%}
 

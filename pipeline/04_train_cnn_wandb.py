@@ -46,7 +46,6 @@ from tensorflow.keras.regularizers import l2
 logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
 log = logging.getLogger(__name__)
 
-IMG_HEIGHT = IMG_WIDTH = CHANNELS = 192, 192, 3  # unpacked below
 IMG_HEIGHT, IMG_WIDTH, CHANNELS = 192, 192, 3
 
 # ---------------------------------------------------------------------------
@@ -54,7 +53,6 @@ IMG_HEIGHT, IMG_WIDTH, CHANNELS = 192, 192, 3
 # ---------------------------------------------------------------------------
 try:
     import wandb
-    from wandb.integration.keras import WandbCallback
     _WANDB_AVAILABLE = True
 except ImportError:
     _WANDB_AVAILABLE = False
@@ -86,33 +84,33 @@ def init_wandb(config: dict, use_wandb: bool, project: str = "fog-detection"):
 # Model definition (matches 04_train_cnn.py)
 # ---------------------------------------------------------------------------
 
-def create_branch(input_shape, name: str):
+def create_branch(input_shape, name: str, dropout: float = 0.5, reg: float = 0.001):
     inp = Input(shape=input_shape, name=name)
     x = inp
     for filters in (32, 64, 128):
         x = Conv2D(filters, (3, 3), activation='relu', padding='same',
-                   kernel_regularizer=l2(0.001))(x)
+                   kernel_regularizer=l2(reg))(x)
         x = MaxPooling2D((2, 2))(x)
         x = BatchNormalization()(x)
         x = Dropout(0.25)(x)
     x = GlobalAveragePooling2D()(x)
-    x = Dense(128, activation='relu', kernel_regularizer=l2(0.001))(x)
-    x = Dropout(0.5)(x)
-    x = Dense(64, activation='relu', kernel_regularizer=l2(0.001))(x)
+    x = Dense(128, activation='relu', kernel_regularizer=l2(reg))(x)
+    x = Dropout(dropout)(x)
+    x = Dense(64, activation='relu', kernel_regularizer=l2(reg))(x)
     return inp, x
 
 
-def build_model():
-    inp_x, bx = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_x')
-    inp_y, by = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_y')
-    inp_z, bz = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_z')
+def build_model(learning_rate: float = 1e-4, dropout: float = 0.5, reg: float = 0.001):
+    inp_x, bx = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_x', dropout, reg)
+    inp_y, by = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_y', dropout, reg)
+    inp_z, bz = create_branch((IMG_HEIGHT, IMG_WIDTH, CHANNELS), 'input_z', dropout, reg)
     merged = concatenate([bx, by, bz])
     out = Dense(128, activation='relu')(merged)
-    out = Dropout(0.5)(out)
+    out = Dropout(dropout)(out)
     out = Dense(1, activation='sigmoid', name='fog_probability')(out)
     model = Model(inputs=[inp_x, inp_y, inp_z], outputs=out)
     model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=1e-4),
+        optimizer=tf.keras.optimizers.Adam(learning_rate=learning_rate),
         loss='binary_crossentropy',
         metrics=['accuracy',
                  tf.keras.metrics.AUC(name='auc'),
@@ -140,9 +138,10 @@ class WandBMetricsCallback(Callback):
                    for k, v in logs.items()}
         payload["epoch"] = epoch
         # Derived: F1 approximation from precision + recall
-        p = logs.get("precision", logs.get("val_precision", 0)) or 0
-        r = logs.get("recall", logs.get("val_recall", 0)) or 0
-        payload["train/f1_approx"] = 2 * p * r / (p + r + 1e-9)
+        for split, prefix in (("train", ""), ("val", "val_")):
+            p = logs.get(f"{prefix}precision", 0) or 0
+            r = logs.get(f"{prefix}recall", 0) or 0
+            payload[f"{split}/f1_approx"] = 2 * p * r / (p + r + 1e-9)
         self._run.log(payload)
 
 
@@ -152,16 +151,16 @@ class WandBMetricsCallback(Callback):
 
 def load_chunk(path: str):
     d = np.load(path)
-    X = d['X'].astype(np.float32) / 255.0
-    y = d['y'].astype(np.float32)
-    return X, y
+    # 03d_make_npz_chunks.py already scales images to [0, 1]
+    X = np.stack([d['x'], d['y'], d['z']], axis=1).astype(np.float32)
+    return X, d['labels'].astype(np.float32)
 
 
 def create_dataset(pattern: str, batch_size: int):
     paths = sorted(glob.glob(pattern))
     if not paths:
         raise FileNotFoundError(f"No .npz files match: {pattern}")
-    total = sum(np.load(p)['y'].shape[0] for p in paths)
+    total = sum(np.load(p)['labels'].shape[0] for p in paths)
 
     def _gen():
         for p in paths:
@@ -198,7 +197,7 @@ def train(cfg: dict, run) -> None:
     val_ds, n_val = create_dataset(
         os.path.join(cfg['data_dir'], "valid_chunk_*.npz"), cfg['batch_size'])
 
-    model = build_model()
+    model = build_model(cfg['learning_rate'], cfg['dropout'], cfg['l2_reg'])
     if _WANDB_AVAILABLE and isinstance(run, wandb.sdk.wandb_run.Run):
         wandb.watch(model, log='all', log_freq=50)
         log.info("[W&B] Gradient and weight tracking enabled (log_freq=50 steps).")
@@ -209,8 +208,6 @@ def train(cfg: dict, run) -> None:
         EarlyStopping(monitor='val_loss', patience=10, restore_best_weights=True),
         WandBMetricsCallback(run),
     ]
-    if _WANDB_AVAILABLE and isinstance(run, wandb.sdk.wandb_run.Run):
-        callbacks.append(WandbCallback(save_model=False))   # custom save below
 
     history = model.fit(
         train_ds,
@@ -292,6 +289,9 @@ def main() -> None:
     ap.add_argument("--model_name", default="fog_cnn_wandb.h5")
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--batch_size", type=int, default=32)
+    ap.add_argument("--learning_rate", type=float, default=1e-4)
+    ap.add_argument("--dropout", type=float, default=0.5)
+    ap.add_argument("--l2_reg", type=float, default=0.001)
     ap.add_argument("--balancing", default="downsampled",
                     choices=["downsampled", "upsampled", "hybrid"],
                     help="Class-balancing strategy (logged to W&B)")
@@ -311,10 +311,10 @@ def main() -> None:
         "img_size": IMG_HEIGHT,
         "channels": CHANNELS,
         "conv_filters": [32, 64, 128],
-        "dropout": 0.5,
-        "l2_reg": 0.001,
+        "dropout": args.dropout,
+        "l2_reg": args.l2_reg,
         "optimizer": "adam",
-        "learning_rate": 1e-4,
+        "learning_rate": args.learning_rate,
         "loss": "binary_crossentropy",
     }
 

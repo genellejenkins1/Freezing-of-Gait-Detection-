@@ -1,0 +1,32 @@
+{
+  "fog_windows": 1668,
+  "non_fog_windows_available": 15399,
+  "balanced_windows": 3336,
+  "seeds": 5,
+  "models": {
+    "XGBoost": {
+      "random_split": {
+        "roc_auc": 0.951,
+        "accuracy": 0.887,
+        "fog_f1": 0.889
+      },
+      "patient_split": {
+        "roc_auc": 0.866,
+        "accuracy": 0.778,
+        "fog_f1": 0.769
+      }
+    },
+    "Random Forest": {
+      "random_split": {
+        "roc_auc": 0.95,
+        "accuracy": 0.884,
+        "fog_f1": 0.887
+      },
+      "patient_split": {
+        "roc_auc": 0.864,
+        "accuracy": 0.785,
+        "fog_f1": 0.78
+      }
+    }
+  }
+}

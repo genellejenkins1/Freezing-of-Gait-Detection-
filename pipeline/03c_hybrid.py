@@ -1,11 +1,11 @@
 """
-slidingWindowGAFImages_Hybrid.py
---------------------------------
+03c_hybrid.py
+-------------
 Creates a hybrid dataset with a specified class ratio (e.g., 60% non-FOG, 40% FOG),
 split into train/valid folders, preserving triplet integrity and folder structure.
 
 Usage:
-    python slidingWindowGAFImages_Hybrid.py --input_dir path/to/GAFImages --output_dir path/to/HybridSet --ratio_nonfog 0.6 --ratio_fog 0.4 --train_split 0.85
+    python pipeline/03c_hybrid.py --input_dir path/to/GAFImages --output_dir path/to/HybridSet --ratio_nonfog 0.6 --ratio_fog 0.4 --train_split 0.85
 
 Author: Genelle Jenkins
 Version: 1.0
@@ -43,12 +43,11 @@ def split_data(items, ratio):
     split = int(len(items) * ratio)
     return items[:split], items[split:]
 
-def copy_triplets(prefixes, split, out_dir, base_dir):
+def copy_triplets(prefixes, split, out_dir, base_dir, label):
     """
     Copies full triplet images to out_dir/train or out_dir/valid while keeping structure.
     """
     for prefix in prefixes:
-        label = "1" if "_1" in prefix else "0"
         for axis in ['x', 'y', 'z']:
             src = f"{prefix}_{axis}_{label}.png"
             rel = os.path.relpath(os.path.dirname(prefix), base_dir)
@@ -87,10 +86,10 @@ def main():
     train_nonfog, valid_nonfog = split_data(sampled_nonfog, args.train_split)
 
     # Step 4: Copy all samples to final structure
-    copy_triplets(train_fog, "train", args.output_dir, base_dir)
-    copy_triplets(train_nonfog, "train", args.output_dir, base_dir)
-    copy_triplets(valid_fog, "valid", args.output_dir, base_dir)
-    copy_triplets(valid_nonfog, "valid", args.output_dir, base_dir)
+    copy_triplets(train_fog, "train", args.output_dir, base_dir, "1")
+    copy_triplets(train_nonfog, "train", args.output_dir, base_dir, "0")
+    copy_triplets(valid_fog, "valid", args.output_dir, base_dir, "1")
+    copy_triplets(valid_nonfog, "valid", args.output_dir, base_dir, "0")
 
     logging.info(f"✅ Hybrid dataset created at: {args.output_dir}")
     logging.info(f"   ➤ Train: {len(train_fog) + len(train_nonfog)} samples")

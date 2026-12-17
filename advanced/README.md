@@ -1,35 +1,26 @@
-# Freezing of Gait — Advanced ML modules
+# Freezing of Gait: advanced ML modules
 
-Extensions that broaden the modeling story beyond the TensorFlow multi-branch CNN.
+Extensions beyond the TensorFlow multi-branch CNN.
 
-| Module | File | Skills showcased | Status |
+| Module | File | What it does | Status |
 |---|---|---|---|
-| Classical baseline (XGBoost) | `xgboost_baseline.py` | feature engineering (time/freq domain, freeze index), gradient boosting, baselining | runs |
-| Grad-CAM explainability | `gradcam.py` | CNN interpretability (TensorFlow, tf.GradientTape) | code complete, compiles* |
-| PyTorch CNN reimplementation | `pytorch_cnn.py` | PyTorch, multi-branch nn.Module design | compiles; `--smoke` runs forward pass* |
-| 1D sequence models (Bi-LSTM / Transformer) | `seq_models_1d.py` | PyTorch, LSTM + self-attention on raw signal | compiles; `--smoke` runs forward pass* |
-
-\* The deep-learning modules require `torch` / `tensorflow`, which could not be installed
-in the build sandbox (the PyTorch CUDA wheel is blocked by the proxy). They are
-syntax-verified; run the smoke tests locally to confirm the forward passes:
+| Classical baselines | `xgboost_baseline.py` | XGBoost and Random Forest on time/frequency features, including the freeze index | Scored on the real Daphnet windows |
+| Grad-CAM | `gradcam.py` | Heatmap of the GAF regions behind a prediction, one axis branch at a time | Tested; needs a trained model |
+| PyTorch CNN | `pytorch_cnn.py` | PyTorch version of the multi-branch CNN | Forward pass checked in CI; not trained |
+| 1D sequence models | `seq_models_1d.py` | Bi-LSTM and Transformer on the raw signal | Forward pass checked in CI; not trained |
+| LLM explainer | `llm_explainer.py` | Plain-language explanation of feature contributions | Prototype; demo uses simulated values |
 
 ```bash
-pip install torch torchvision tensorflow xgboost scipy scikit-learn matplotlib
-python advanced/xgboost_baseline.py                 # full run, prints metrics + plot
-python advanced/pytorch_cnn.py --smoke              # builds multi-branch CNN, forward pass
-python advanced/seq_models_1d.py --smoke            # BiLSTM + Transformer forward pass
-python advanced/gradcam.py --model models/fog_cnn.h5 \
-    --image docs/sample_gaf/S01R01_Thigh_GAF_full.png --last-conv conv2d_5
+python advanced/xgboost_baseline.py --windows_dir windows --out results/Baselines
+python advanced/pytorch_cnn.py --smoke
+python advanced/seq_models_1d.py --smoke
+python advanced/llm_explainer.py --demo
+python advanced/gradcam.py --model models/fog_cnn.h5 --images win_x_1.png win_y_1.png win_z_1.png --axis x
 ```
 
 ## Why each matters
-- **XGBoost baseline** establishes what classical ML on domain features (notably the
-  Bächlin **freeze index**, power in 3–8 Hz ÷ 0.5–3 Hz) achieves before reaching for a
-  CNN — and indeed the freeze-index features dominate importance. *(On the synthetic
-  demo the classes are cleanly separable, so the score is near-perfect; expect realistic
-  numbers on real Daphnet data.)*
-- **Grad-CAM** turns the CNN from a black box into something a clinician can inspect —
-  showing which GAF regions (i.e., which temporal correlations) drove a FOG call.
-- **PyTorch CNN** mirrors the Keras model so the project demonstrates both frameworks.
-- **1D sequence models** test whether modeling the raw signal directly (LSTM /
-  Transformer) competes with the GAF-image approach.
+- **Baselines** show what domain features (notably the Bächlin **freeze index**, power in
+  3–8 Hz ÷ 0.5–3 Hz) achieve before reaching for a CNN. Here they beat it: 0.95 ROC-AUC on a
+  random split, and 0.87 on held-out patients. See the main README for the comparison.
+- **Grad-CAM** shows which temporal correlations drove a FOG call.
+- **1D sequence models** would test whether the raw signal competes with GAF images.

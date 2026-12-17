@@ -1,11 +1,11 @@
 """
-slidingWindowGAFimages.py
---------------------------
+02_gaf_images.py
+----------------
 Converts sliding window .pkl files into Gramian Angular Field (GAF) images
-for each axis (X, Y, Z), stored in a mirrored folder structure.
+for each axis (X, Y, Z) of each sensor, stored in a mirrored folder structure.
 
 Usage:
-    python slidingWindowGAFimages.py --pickle_dir path/to/slidingWindows --output_dir path/to/gafImages
+    python pipeline/02_gaf_images.py --pickle_dir path/to/slidingWindows --output_dir path/to/gafImages
 
 Author: Genelle Jenkins
 Version: 1.0

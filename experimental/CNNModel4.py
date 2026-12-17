@@ -1,7 +1,8 @@
 """
 CNNModel4.py
 ------------
-Trains a multi-branch CNN on triplet GAF images from ankle, hip, and thigh axes.
+Trains a multi-branch CNN on triplets of GAF images, one branch per axis (X / Y / Z),
+using windows from the ankle, hip (trunk), and thigh sensors.
 Intended for use with downsampled or hybrid datasets stored in train/valid folders.
 
 Usage:
@@ -128,9 +129,13 @@ class MultiBranchDataGenerator(Sequence):
         return self.datagen.standardize(img_to_array(img))
 
     def on_epoch_end(self):
-        combined = list(zip(self.image_paths, self.labels))
-        random.shuffle(combined)
-        self.image_paths, self.labels = zip(*combined)
+        # Shuffle whole X/Y/Z triplets. (Until Dec 2026 this shuffled single images, which
+        # mixed axes and windows inside a sample.)
+        triplets = [(self.image_paths[i:i + 3], self.labels[i:i + 3])
+                    for i in range(0, len(self.image_paths), 3)]
+        random.shuffle(triplets)
+        self.image_paths = [p for paths, _ in triplets for p in paths]
+        self.labels = [l for _, labels in triplets for l in labels]
 
 
 # === Training Routine ===

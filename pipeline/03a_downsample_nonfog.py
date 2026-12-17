@@ -1,12 +1,12 @@
 """
-downSamplingNonFogEvents.py
-----------------------------
+03a_downsample_nonfog.py
+------------------------
 Reduces the number of non-FOG GAF triplets to match the FOG count, creating a 
 balanced dataset for training and evaluation. Maintains triplet integrity and
 preserves original folder structure.
 
 Usage:
-    python downSamplingNonFogEvents.py --input_dir path/to/GAFImages --output_dir path/to/DownsampledSet --train_split 0.8
+    python pipeline/03a_downsample_nonfog.py --input_dir path/to/GAFImages --output_dir path/to/DownsampledSet --train_split 0.8
 
 Author: Genelle Jenkins
 Version: 1.0
